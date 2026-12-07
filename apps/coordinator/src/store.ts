@@ -102,7 +102,8 @@ export class SqliteStore implements Store {
   listPendingJobs(): JobRecord[] { return this.stmt("SELECT record FROM jobs WHERE status IN ('QUEUED','LEASED') ORDER BY created_at,id").all().map(row => JSON.parse(String(row.record)) as JobRecord); }
   countPendingJobs(applicationId: string): number { return Number(this.stmt("SELECT COUNT(*) AS count FROM jobs WHERE application_id=? AND status IN ('QUEUED','LEASED')").get(applicationId)?.count); }
   deleteTerminalJobs(completedBefore: number): number {
-    return Number(this.stmt("DELETE FROM jobs WHERE status IN ('COMPLETED','FAILED') AND json_extract(record,'$.completedAt') <= ?").run(completedBefore).changes);
+    // A job cannot finish before it was created, so the created_at bound removes nothing extra; it lets jobs_pending skip recent rows without parsing their JSON.
+    return Number(this.stmt("DELETE FROM jobs WHERE status IN ('COMPLETED','FAILED') AND created_at <= ? AND json_extract(record,'$.completedAt') <= ?").run(completedBefore, completedBefore).changes);
   }
   prune(now: number): void {
     this.stmt('DELETE FROM challenges WHERE expires_at<=?').run(now);
