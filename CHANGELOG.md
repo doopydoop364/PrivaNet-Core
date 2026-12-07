@@ -7,6 +7,10 @@ Protocol compatibility notes are in [docs/protocol.md](docs/protocol.md).
 
 ## [Unreleased]
 
+- Add bounded `/crawling/api/summary` reporting with scalar crawler/index counts, health, concentration, recent aggregates and at most 20 rows per domain list; retain full status/detail reporting.
+- Allowlist public summary fields and sanitize upstream error messages in summary/status/health responses. Older dashboards explicitly report unavailable domain metrics.
+- Add offline Python regressions for reporting bounds, compatibility, private-address/credential exclusion and safe failure routing.
+
 ## [0.4.0-alpha.3] - 2026-10-03
 
 Phase 4.0-alpha.3 now moves generic opaque chunk bytes directly application ↔ storage node. The Coordinator carries only authorization and metadata. Both capacity and the TLS listener remain opt-in/default-off; protocol stays 1. [Built reference](docs/DIRECT_TRANSFER.md), [design decisions](docs/PHASE4_DESIGN.md#17-40-alpha3-as-built-and-what-changed-from-this-design), [validation/measurements](docs/ALPHA3_IMPLEMENTATION_STATUS.md).

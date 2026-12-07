@@ -333,3 +333,13 @@ Where the shipped `web.fetch.v1` refines the design above:
 - **Not proxied.** Proxy environment variables are ignored (verified by a test that sets them). Connections are per request and closed, to a vetted address, with TLS verification always on.
 - **Resources** as declared: low CPU, 48 MiB, no disk, 2 MiB network, 30 s, preemptible, not checkpointable. Lease renewal already covers the 30 s ceiling; nothing new was needed.
 - **Not implemented (still on the list in section 14):** job cancellation, per-type retention, scheduler host-concurrency keys, per-application request budgets. They are required before untrusted nodes, and to be driven by measurement of the real workload.
+
+## Compact crawler reporting
+
+The `deploy/bin/privanet-roundup-api` service now serves `/crawling/api/summary`, `/api/summary` and `/summary`. The existing full `/crawling/api/status` remains available for debugging. Summary generation makes one dashboard request and does not fetch document or failed-URL detail lists. It includes schema/version time, scalar document/frontier counts, duplicate ratio, uptime/crawler state, dashboard freshness/poll health, numeric concentration and recent aggregate errors; domain lists are bounded to 20 rows each.
+
+Route `/crawling/api/summary` through the same reverse-proxy upstream as the existing status endpoint; verify it after rollout. Deploy PrivaSearch's schema-v6 build as well: its existing `/status` includes registrable-domain yield/cooldown metrics used by the reporting service, and its authenticated `/summary` can be consumed directly. Older dashboard snapshots return `domain_metrics_available: false` with empty lists/null aggregate errors until these fields become available. Do not interpret missing metrics as zero failures. Verify dashboard freshness during rollout; no ownership grouping of unrelated domains is guessed.
+
+Public summaries contain only allowlisted fields, public DNS names and numeric state. Upstream errors are fixed `UPSTREAM_UNAVAILABLE` codes; authorization headers, tokens, private addresses, URLs and page payloads are excluded. Full reporting retains its detail payloads, with upstream error strings sanitized. No Core wire protocol, crawler fetch contract, scheduler or SQLite schema changes are required here.
+
+Run `python3 tests/roundup-summary.py` for the four offline reporting regressions, and `python3 -m py_compile deploy/bin/privanet-roundup-api` for syntax validation. The Node lint/typecheck/unit suites continue to apply to Core independently.
