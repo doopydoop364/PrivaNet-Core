@@ -100,7 +100,7 @@ export class SqliteStore implements Store {
     this.stmt('INSERT INTO jobs VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, record=excluded.record').run(job.id, job.applicationId, job.idempotencyKey, job.status, job.createdAt, JSON.stringify(job));
   }
   listPendingJobs(): JobRecord[] { return this.stmt("SELECT record FROM jobs WHERE status IN ('QUEUED','LEASED') ORDER BY created_at,id").all().map(row => JSON.parse(String(row.record)) as JobRecord); }
-  countPendingJobs(applicationId: string): number { return Number(this.stmt("SELECT COUNT(*) AS count FROM jobs WHERE application_id=? AND status IN ('QUEUED','LEASED')").get(applicationId)?.count); }
+  countPendingJobs(applicationId: string): number { return Number(this.stmt("SELECT COUNT(*) AS count FROM jobs INDEXED BY jobs_pending WHERE application_id=? AND status IN ('QUEUED','LEASED')").get(applicationId)?.count); }
   deleteTerminalJobs(completedBefore: number): number {
     // A job cannot finish before it was created, so the created_at bound removes nothing extra; it lets jobs_pending skip recent rows without parsing their JSON.
     return Number(this.stmt("DELETE FROM jobs WHERE status IN ('COMPLETED','FAILED') AND created_at <= ? AND json_extract(record,'$.completedAt') <= ?").run(completedBefore, completedBefore).changes);
