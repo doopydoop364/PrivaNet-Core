@@ -9,7 +9,7 @@ User=privanet
 Group=privanet
 EnvironmentFile=-/etc/privanet/roundup.env
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/python3 /opt/privanet/bin/privanet-roundup-api
+ExecStart=/usr/bin/python3 /opt/privanet/deploy/bin/privanet-roundup-api
 Restart=on-failure
 RestartSec=5
 StateDirectory=privanet-roundup

@@ -2,6 +2,9 @@
 
 import json
 import os
+import ipaddress
+import re
+import math
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -43,7 +46,7 @@ def details(kind, limit=DETAIL_LIMIT):
 def number(value):
     try:
         return int(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -79,7 +82,7 @@ def build_roundup():
         "failed_polls": number(meta.get("failedPolls")),
         "dashboard_uptime_sec": number(meta.get("dashboardUptimeSec")),
         "last_success": meta.get("lastSuccess"),
-        "last_error": meta.get("lastError"),
+        "last_error": "UPSTREAM_UNAVAILABLE" if meta.get("lastError") else None,
     }
 
     hosts_payload = details("hosts")
@@ -148,6 +151,75 @@ def build_roundup():
     }
 
 
+def public_domain(value):
+    if not isinstance(value, str) or len(value) > 253:
+        return None
+    value = value.lower()
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", value) or "." not in value:
+        return None
+    labels = value.split(".")
+    if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels):
+        return None
+    if all(re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)", label) for label in labels):
+        return None
+    if labels[-1].isdigit():
+        return None
+    if value.endswith((".local", ".internal", ".lan", ".localhost", ".home.arpa")):
+        return None
+    try:
+        ipaddress.ip_address(value)
+        return None
+    except ValueError:
+        return value
+
+
+def build_summary():
+    # One bounded status poll; never request recent documents or raw failed-URL payloads.
+    dashboard = get_json("/api/dashboard")
+    source = dashboard.get("status") or {}
+    docs = source.get("documents") or {}
+    frontier = source.get("frontier") or {}
+    meta = dashboard.get("meta") or {}
+    status_keys = {"hosts": "hosts", "pending": "PENDING", "in_flight": "IN_FLIGHT", "done": "DONE", "blocked": "BLOCKED", "failed": "FAILED", "pending_public": "pendingPublic", "pending_demand": "pendingDemand", "recrawls_due": "recrawlDue"}
+    result = {"schema_version": 1, "generated_at": now()}
+    result.update({key: number(docs.get(key)) for key in ("documents", "indexed", "duplicates", "links")})
+    result.update({key: number(frontier.get(value)) for key, value in status_keys.items()})
+    result.update({"crawling": bool(source.get("crawling")), "uptime_sec": number(source.get("uptimeSec")), "duplicate_ratio": result["duplicates"] / result["documents"] if result["documents"] else 0})
+    result["health"] = {
+        "api": "ok", "dashboard": "ok" if source and not meta.get("lastError") else "degraded",
+        "data_age_sec": number(meta.get("ageSec")), "successful_polls": number(meta.get("successfulPolls")),
+        "failed_polls": number(meta.get("failedPolls")),
+        "last_error": "UPSTREAM_UNAVAILABLE" if meta.get("lastError") else None,
+    }
+    numeric_fields = ("pending", "in_flight", "admitted", "fetches", "useful", "failures", "blocked", "cooldown_until", "successful_fetch_yield", "failure_ratio", "blocked_ratio", "challenge_ratio", "recent_success_rate", "admitted_vs_fetched", "time_since_useful_ms")
+
+    def domain_rows(rows):
+        clean = []
+        for row in (rows if isinstance(rows, list) else [])[:20]:
+            domain = public_domain(row.get("domain"))
+            if not domain:
+                continue
+            item = {"domain": domain}
+            for key in numeric_fields:
+                value = row.get(key)
+                item[key] = value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+            item["state"] = row.get("state") if row.get("state") in ("active", "cooldown", "recovery") else "unknown"
+            clean.append(item)
+        return clean
+
+    result["domain_metrics_available"] = isinstance(frontier.get("domains"), list)
+    result["top_pending"] = domain_rows(frontier.get("domains"))
+    result["top_failures"] = domain_rows(frontier.get("top_failures"))
+    result["top_low_yield"] = domain_rows(frontier.get("top_low_yield"))
+    result["concentration"] = {}
+    for kind in ("pending", "crawled"):
+        measure = (frontier.get("concentration") or {}).get(kind) or {}
+        result["concentration"][kind] = {key: measure.get(key) if isinstance(measure.get(key), (int, float)) and math.isfinite(measure[key]) else None for key in ("total", "top1", "top5", "herfindahl", "effectiveDomains")}
+    errors = frontier.get("recent_errors") or {}
+    result["recent_errors"] = {key: number(errors.get(key)) for key in ("window_ms", "bucket_ms", "errors", "blocked", "challenges")} if errors else None
+    return result
+
+
 class Handler(BaseHTTPRequestHandler):
     def send_json(self, payload, status=200):
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -162,11 +234,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
 
+        if path in {"/crawling/api/summary", "/api/summary", "/summary"}:
+            try:
+                self.send_json(build_summary())
+            except Exception:
+                self.send_json({"schema_version": 1, "status": "degraded", "generated_at": now(), "error": "UPSTREAM_UNAVAILABLE"}, 503)
+            return
+
         if path in {"/crawling/api/status", "/api/status", "/status"}:
             try:
                 self.send_json(build_roundup())
-            except Exception as error:
-                self.send_json({"status": "degraded", "generated_at": now(), "error": str(error)}, 503)
+            except Exception:
+                self.send_json({"status": "degraded", "generated_at": now(), "error": "UPSTREAM_UNAVAILABLE"}, 503)
             return
 
         if path == "/health":
@@ -174,8 +253,8 @@ class Handler(BaseHTTPRequestHandler):
                 dashboard = get_json("/api/dashboard")
                 healthy = bool(dashboard.get("status"))
                 self.send_json({"status": "ok" if healthy else "degraded", "generated_at": now()}, 200 if healthy else 503)
-            except Exception as error:
-                self.send_json({"status": "degraded", "generated_at": now(), "error": str(error)}, 503)
+            except Exception:
+                self.send_json({"status": "degraded", "generated_at": now(), "error": "UPSTREAM_UNAVAILABLE"}, 503)
             return
 
         self.send_json({"error": "not found"}, 404)
