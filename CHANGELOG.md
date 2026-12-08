@@ -7,6 +7,9 @@ Protocol compatibility notes are in [docs/protocol.md](docs/protocol.md).
 
 ## [Unreleased]
 
+- Fix the once-a-minute retention sweep reading every finished job's JSON, which blocked the Coordinator on large databases.
+- Fix the per-submission pending-job count scanning every retained job of the application.
+
 ## [0.4.0-alpha.4] - 2026-10-05
 
 Phase 4 storage hardening and operator experience; protocol remains 1. Release candidate, not published by this implementation task. Includes the alpha.3.1 crawler diagnostics and roundup forwarding fixes below.

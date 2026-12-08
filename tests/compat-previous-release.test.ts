@@ -23,6 +23,9 @@ const COMPAT_ALLOWED: string[] = ['apps/node/src/resource-policy.ts', 'apps/coor
 /** Lines the wire file may REMOVE (everything else it may only add): the version string, `kind: 'job'` added to the three registered jobs, and the application-create schema that gained one optional member (the heartbeat gained its member by addition only). */
 const WIRE_REMOVALS = [/SERVICE_VERSION/, /^-\s+'(system\.echo\.v1|system\.hashchain\.v1|web\.fetch\.v1)': Object\.freeze\(\{ version: 1,/, /^-export const AppCreateSchema = /];
 
+// Declared query rewrites that change only the plan, not what is stored or returned: the pending count is forced onto jobs_pending, and the retention sweep gained an implied created_at bound.
+const QUERY_PLAN_ONLY = [/^- {2}countPendingJobs\(applicationId: string\)/, /^- {4}return Number\(this\.stmt\("DELETE FROM jobs WHERE status IN \('COMPLETED','FAILED'\) AND json_extract/];
+
 test(`persistent state formats and the wire protocol are unchanged since ${BASE_TAG}, apart from the declared additions`, { skip }, () => {
   assert.equal(haveTag, true, `PRIVANET_REQUIRE_COMPAT_TAG=1 needs the ${BASE_TAG} tag (fetch with tags)`);
   for (const file of STATE_FILES.filter(name => !COMPAT_ALLOWED.includes(name))) assert.equal(git('diff', BASE_TAG, 'HEAD', '--', file), '', `${file} changed since ${BASE_TAG}: add a migration test and list it in COMPAT_ALLOWED`);
@@ -33,5 +36,5 @@ test(`persistent state formats and the wire protocol are unchanged since ${BASE_
   const migrationRemovals = git('diff', '-U0', BASE_TAG, 'HEAD', '--', 'apps/coordinator/src/migrations.ts').split('\n').filter(line => line.startsWith('-') && !line.startsWith('---'));
   assert.deepEqual(migrationRemovals.filter(line => !/^-` \}\] as const;$/.test(line)), [], 'migration 1 must stay byte-identical; only new migrations may be appended');
   const storeRemovals = git('diff', '-U0', BASE_TAG, 'HEAD', '--', 'apps/coordinator/src/store.ts').split('\n').filter(line => line.startsWith('-') && !line.startsWith('---'));
-  assert.deepEqual(storeRemovals.filter(line => !/^-import type \{ ApplicationRecord, ChallengeRecord, Grant, JobRecord, NodeRecord, NodeSession, Store \} from/.test(line) && !/^- {2}close\(\): void \{ this\.db\.close\(\); \}$/.test(line)), [], 'the Coordinator store may only gain storage methods (no existing query changes)');
+  assert.deepEqual(storeRemovals.filter(line => !QUERY_PLAN_ONLY.some(pattern => pattern.test(line)) && !/^-import type \{ ApplicationRecord, ChallengeRecord, Grant, JobRecord, NodeRecord, NodeSession, Store \} from/.test(line) && !/^- {2}close\(\): void \{ this\.db\.close\(\); \}$/.test(line)), [], 'the Coordinator store may only gain storage methods (no existing query changes)');
 });
